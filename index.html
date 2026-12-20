@@ -33,13 +33,15 @@ th{cursor:pointer;color:var(--p);border-bottom:2px solid var(--p);user-select:no
 .line{display:flex;justify-content:center;gap:.6rem;margin:.9rem 0;flex-wrap:wrap}
 .pl{background:#fff;color:#1c2a22;border-radius:6px;padding:.4rem .6rem;min-width:92px;text-align:center;font-size:.8rem}
 .pl b{display:block;font-size:1.15rem;color:var(--p)}
+button{padding:.5rem .9rem;font-size:1rem;border:1px solid var(--p);background:var(--p);color:#fff;border-radius:4px;cursor:pointer}
+#tforget{background:#fff;color:var(--p)}
 .note{color:#5f6e63;font-size:.85rem}
 </style>
 </head>
 <body>
 <header>
   <div><h1>FPL Dashboard</h1>
-    <nav><a href="#overview">Overview</a><a href="#gameweek">Gameweek</a><a href="#compare">Compare players</a></nav></div>
+    <nav><a href="#overview">Overview</a><a href="#gameweek">Gameweek</a><a href="#compare">Compare players</a><a href="#myteam">My team</a></nav></div>
   <span id="upd"></span>
 </header>
 <main>
@@ -65,6 +67,21 @@ th{cursor:pointer;color:var(--p);border-bottom:2px solid var(--p);user-select:no
   <div class="card" id="cstats"></div>
   <p class="note">Forecast: recency-weighted average of the player's last 6 gameweeks played, scaled by how often they played, their chance of playing, and next gameweek's fixture difficulty. It's a simple model, so treat it as a guide. FPL's own estimate is shown for comparison.</p>
 </section>
+<section id="myteam" hidden>
+  <div class="card ctl">
+    <label>Your FPL team ID <input id="tid" inputmode="numeric"></label>
+    <button id="tgo">Load team</button><button id="tforget" type="button">Forget my ID</button>
+  </div>
+  <p id="mt" class="note">Enter your team ID to see your squad. It's saved in this browser only, so nobody else sees it through this dashboard.</p>
+  <div id="mtx" hidden>
+    <div class="kpis" id="mk"></div>
+    <div class="grid">
+      <div class="card"><h3>Overall rank by gameweek</h3><canvas id="rc" height="150"></canvas></div>
+      <div class="card" id="mi"></div>
+    </div>
+    <div class="card"><h3>Squad</h3><div id="ms"></div></div>
+  </div>
+</section>
 </main>
 
 <script>
@@ -72,7 +89,7 @@ const $ = s => document.querySelector(s);
 const J = f => fetch("data/" + f + ".json").then(r => r.json());
 const POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"};
 const FDR = [0, 1.2, 1.1, 1, 0.9, 0.8]; // fixture difficulty 1 (easy) to 5 (hard) -> multiplier
-let P, T, gws, last, nxt, NE, fxs, chart, byLabel = {};
+let P, T, gws, last, nxt, NE, fxs, chart, rchart, mtDone = false, byLabel = {}, byId = {};
 
 const tbl = (rows, cols) => `<div class="wrap"><table><thead><tr>${cols.map((c, i) => `<th data-i="${i}">${c[0]}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 
@@ -103,7 +120,7 @@ async function init() {
       o.fc = +forecast(o).toFixed(1);
       return o;
     }).sort((a, b) => b.pts - a.pts);
-    P.forEach(p => byLabel[`${p.name} (${p.tn})`] = p);
+    P.forEach(p => { byLabel[`${p.name} (${p.tn})`] = p; byId[p.id] = p; });
 
     $("#upd").textContent = "Data refreshed " + new Date(meta.updated).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
     $("#st").remove();
@@ -116,6 +133,7 @@ async function init() {
     $("#c1").value = labels[0];
     $("#c2").value = labels[1];
     $("#c1").onchange = $("#c2").onchange = drawCmp;
+    initTeam();
     route();
   } catch (err) {
     $("#st").textContent = "Couldn't load data: " + err.message;
@@ -199,11 +217,68 @@ function drawCmp() {
   $("#cstats").innerHTML = tbl(rows, [["", r => r[0]], ...ps.map(p => [p.name + " (" + p.tn + ")", r => r[1](p)])]);
 }
 
+const API = "https://fpl-proxy.bobfreythebeast.workers.dev";
+const CHIP = {wildcard: "Wildcard", freehit: "Free Hit", bboost: "Bench Boost", "3xc": "Triple Captain"};
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const api = p => fetch(API + p).then(r => { if (!r.ok) throw new Error("Lookup failed (" + r.status + ")"); return r.json(); });
+
+function initTeam() {
+  try { $("#tid").value = localStorage.getItem("fplTeamId") || ""; } catch (e) {}
+  $("#tgo").onclick = () => {
+    const id = $("#tid").value.trim();
+    if (!/^\d+$/.test(id)) { $("#mt").textContent = "Enter your team ID as a number."; return; }
+    mtDone = true;
+    loadTeam(id);
+  };
+  $("#tid").onkeydown = e => { if (e.key === "Enter") $("#tgo").click(); };
+  $("#tforget").onclick = () => {
+    try { localStorage.removeItem("fplTeamId"); } catch (e) {}
+    $("#tid").value = "";
+    $("#mtx").hidden = true;
+    $("#mt").textContent = "Saved team ID removed.";
+  };
+}
+
+async function loadTeam(id) {
+  $("#mt").textContent = "Loading…";
+  try {
+    const [e, h, pk] = await Promise.all([api(`/entry/${id}`), api(`/entry/${id}/history`), api(`/entry/${id}/event/${last}/picks`)]);
+    try { localStorage.setItem("fplTeamId", id); } catch (x) {}
+    const cur = h.current[h.current.length - 1];
+    const sq = pk.picks.map(x => ({...byId[x.element], slot: x.position, c: x.is_captain, v: x.is_vice_captain})).filter(x => x.id);
+    const best = sq.filter(x => x.slot <= 11).reduce((a, b) => b.fc > a.fc ? b : a);
+    const cp = sq.find(x => x.c);
+    const bank = ((pk.entry_history && pk.entry_history.bank) || 0) / 10, inSq = new Set(sq.map(x => x.id));
+    const swaps = [...sq].sort((a, b) => a.fc - b.fc).slice(0, 3).map(o => [o,
+      P.filter(p => p.pos === o.pos && !inSq.has(p.id) && p.price <= o.price + bank && (p.chance == null || p.chance >= 75)).sort((a, b) => b.fc - a.fc)[0]]);
+    const chips = h.chips.map(c => `${CHIP[c.name] || c.name} (GW${c.event})`).join(", ") || "none yet";
+    const k = (t, v) => `<div class="kpi">${t}<b>${v}</b></div>`;
+    $("#mk").innerHTML = k("Team", esc(e.name)) + k("Total points", cur.total_points) + k("Overall rank", cur.overall_rank.toLocaleString())
+      + k("Latest gameweek", cur.points + " pts") + k("Squad value", "£" + (cur.value / 10).toFixed(1) + "m (bank £" + (cur.bank / 10).toFixed(1) + "m)");
+    $("#mi").innerHTML = `<h3>Gameweek ${nxt} outlook</h3>
+      <p>Highest forecast in your XI: <b>${best.name}</b> (${best.fc}). Captain last gameweek: <b>${cp ? cp.name + " (" + cp.fc + ")" : "n/a"}</b>.</p>
+      <p>Chips used: ${chips}</p><h3>Weakest forecasts and a possible swap</h3>`
+      + tbl(swaps, [["Sell (forecast)", r => `${r[0].name} (${r[0].fc})`], ["Buy (forecast, price)", r => r[1] ? `${r[1].name} (${r[1].fc}, £${r[1].price}m)` : "none found"]])
+      + `<p class="note">Swaps stay within the sold player's price plus your bank and skip anyone with a fitness doubt. They ignore the 3-players-per-club rule.</p>`;
+    $("#ms").innerHTML = tbl(sq, [["", r => r.slot > 11 ? "bench" : "XI"], ["Pos", r => r.pos], ["Player", r => r.name + (r.c ? " (C)" : r.v ? " (V)" : "")],
+      ["Team", r => r.tn], ["GW pts", r => r.h[r.h.length - 1][0]], ["Form", r => r.form], ["Forecast", r => r.fc], ["Price £m", r => r.price]]);
+    $("#mt").textContent = `Squad as picked for gameweek ${last}.`;
+    $("#mtx").hidden = false;
+    if (rchart) rchart.destroy();
+    rchart = new Chart($("#rc"), {type: "line",
+      data: {labels: h.current.map(x => "GW" + x.event), datasets: [{label: "Overall rank", data: h.current.map(x => x.overall_rank), borderColor: "#0b5d3b", backgroundColor: "#0b5d3b", tension: .25}]},
+      options: {plugins: {legend: {display: false}}, scales: {y: {reverse: true, ticks: {callback: v => v >= 1e6 ? v / 1e6 + "m" : v >= 1e3 ? v / 1e3 + "k" : v}}}}});
+  } catch (err) {
+    $("#mt").textContent = err.message + ". Check the team ID, and that your team was playing in gameweek " + last + ".";
+  }
+}
+
 function route() {
-  const h = location.hash.slice(1), v = ["overview", "gameweek", "compare"].includes(h) ? h : "overview";
+  const h = location.hash.slice(1), v = ["overview", "gameweek", "compare", "myteam"].includes(h) ? h : "overview";
   document.querySelectorAll("section").forEach(s => s.hidden = s.id !== v);
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.hash === "#" + v));
   if (v === "compare" && P) drawCmp();
+  if (v === "myteam" && P && !mtDone && $("#tid").value) { mtDone = true; loadTeam($("#tid").value); }
 }
 window.onhashchange = route;
 init();
