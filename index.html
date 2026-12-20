@@ -1,5 +1,116 @@
 <!DOCTYPE html>
-<html>
-  <head><title>FPL Dashboard</title></head>
-  <body><h1>Hello FPL!</h1></body>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPL Dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; background: #f5f5f7; color: #222; }
+  .controls { display: flex; gap: .75rem; margin: 1rem 0; flex-wrap: wrap; }
+  input, select { padding: .5rem; font-size: 1rem; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: white; }
+  th, td { padding: .5rem .75rem; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; }
+  th { cursor: pointer; background: #37003c; color: white; user-select: none; }
+  tr:hover td { background: #f0e6f1; }
+</style>
+</head>
+<body>
+<h1>FPL Dashboard</h1>
+<p id="status">Loading data…</p>
+
+<div class="controls">
+  <input id="search" placeholder="Search player…">
+  <select id="position">
+    <option value="">All positions</option>
+    <option value="GKP">Goalkeepers</option>
+    <option value="DEF">Defenders</option>
+    <option value="MID">Midfielders</option>
+    <option value="FWD">Forwards</option>
+  </select>
+</div>
+
+<div class="wrap">
+  <table>
+    <thead><tr id="head"></tr></thead>
+    <tbody id="body"></tbody>
+  </table>
+</div>
+
+<script>
+const POS = { 1: "GKP", 2: "DEF", 3: "MID", 4: "FWD" };
+const COLS = [
+  { key: "name",   label: "Player" },
+  { key: "team",   label: "Team" },
+  { key: "pos",    label: "Pos" },
+  { key: "price",  label: "Price (£m)" },
+  { key: "form",   label: "Form" },
+  { key: "points", label: "Points" },
+  { key: "ppm",    label: "Pts per £m" },
+  { key: "owned",  label: "Owned %" },
+];
+
+let rows = [];
+let sortKey = "points";
+let sortDir = -1; // -1 = high to low
+
+async function init() {
+  try {
+    const [players, teams] = await Promise.all([
+      fetch("data/players.json").then(r => r.json()),
+      fetch("data/teams.json").then(r => r.json()),
+    ]);
+    const teamName = Object.fromEntries(teams.map(t => [t.id, t.short_name]));
+
+    rows = players.map(p => ({
+      name: p.web_name,
+      team: teamName[p.team],
+      pos: POS[p.element_type],
+      price: p.now_cost / 10,
+      form: parseFloat(p.form),
+      points: p.total_points,
+      ppm: p.now_cost ? +(p.total_points / (p.now_cost / 10)).toFixed(1) : 0,
+      owned: parseFloat(p.selected_by_percent),
+    }));
+
+    document.getElementById("status").textContent = `${rows.length} players loaded`;
+    buildHeader();
+    render();
+  } catch (err) {
+    document.getElementById("status").textContent = "Couldn't load data: " + err.message;
+  }
+}
+
+function buildHeader() {
+  const head = document.getElementById("head");
+  COLS.forEach(c => {
+    const th = document.createElement("th");
+    th.textContent = c.label;
+    th.onclick = () => {
+      sortDir = sortKey === c.key ? -sortDir : -1;
+      sortKey = c.key;
+      render();
+    };
+    head.appendChild(th);
+  });
+}
+
+function render() {
+  const q = document.getElementById("search").value.toLowerCase();
+  const pos = document.getElementById("position").value;
+
+  const shown = rows
+    .filter(r => r.name.toLowerCase().includes(q) && (!pos || r.pos === pos))
+    .sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
+
+  document.getElementById("body").innerHTML = shown
+    .map(r => "<tr>" + COLS.map(c => `<td>${r[c.key]}</td>`).join("") + "</tr>")
+    .join("");
+}
+
+document.getElementById("search").oninput = render;
+document.getElementById("position").onchange = render;
+init();
+</script>
+</body>
 </html>
