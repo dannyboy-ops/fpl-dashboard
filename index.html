@@ -4,112 +4,208 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FPL Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem; background: #f5f5f7; color: #222; }
-  .controls { display: flex; gap: .75rem; margin: 1rem 0; flex-wrap: wrap; }
-  input, select { padding: .5rem; font-size: 1rem; }
-  .wrap { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; background: white; }
-  th, td { padding: .5rem .75rem; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; }
-  th { cursor: pointer; background: #37003c; color: white; user-select: none; }
-  tr:hover td { background: #f0e6f1; }
+:root{--p:#004225;--g:#b7c9a3;--line:#d5dccb}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;background:#eef1e9;color:#1c2a22}
+header{background:var(--p);color:#fff;padding:.9rem 1.5rem 0;display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:flex-end;justify-content:space-between}
+h1{margin:0 0 .6rem;font-size:1.3rem;font-weight:700}
+h3{margin:0 0 .6rem;font-size:1rem}
+nav{display:flex;gap:1.2rem}
+nav a{color:#c3d1b8;text-decoration:none;padding:.5rem 0;border-bottom:3px solid transparent}
+nav a.on{color:#fff;border-color:var(--g)}
+#upd{color:#c3d1b8;font-size:.8rem;margin-bottom:.7rem}
+main{max-width:1200px;margin:auto;padding:1.5rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:1rem;margin-bottom:1rem}
+.card{background:#fff;border:1px solid var(--line);border-radius:6px;padding:1rem;margin-bottom:1rem}
+.grid>.card{margin:0}
+.kpis{display:flex;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:6px;margin-bottom:1rem}
+.kpi{flex:1 1 200px;padding:.8rem 1rem;border-right:1px solid var(--line);font-size:.85rem;color:#5f6e63}
+.kpi b{display:block;color:var(--p);font-size:1.15rem}
+.ctl{display:flex;gap:.8rem;flex-wrap:wrap;margin-bottom:.8rem}
+input,select{padding:.5rem;font-size:1rem;border:1px solid var(--line);border-radius:4px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{padding:.4rem .6rem;text-align:left;border-bottom:1px solid #e6eadf;white-space:nowrap}
+th{cursor:pointer;color:var(--p);border-bottom:2px solid var(--p);user-select:none}
+.pitch{background:#3d6b4a;color:#fff;border-radius:14px 14px 6px 6px;padding:1rem}
+.line{display:flex;justify-content:center;gap:.6rem;margin:.9rem 0;flex-wrap:wrap}
+.pl{background:#fff;color:#1c2a22;border-radius:6px;padding:.4rem .6rem;min-width:92px;text-align:center;font-size:.8rem}
+.pl b{display:block;font-size:1.15rem;color:var(--p)}
+.note{color:#5f6e63;font-size:.85rem}
 </style>
 </head>
 <body>
-<h1>FPL Dashboard</h1>
-<p id="status">Loading data…</p>
+<header>
+  <div><h1>FPL Dashboard</h1>
+    <nav><a href="#overview">Overview</a><a href="#gameweek">Gameweek</a><a href="#compare">Compare players</a></nav></div>
+  <span id="upd"></span>
+</header>
+<main>
+<p id="st">Loading data…</p>
 
-<div class="controls">
-  <input id="search" placeholder="Search player…">
-  <select id="position">
-    <option value="">All positions</option>
-    <option value="GKP">Goalkeepers</option>
-    <option value="DEF">Defenders</option>
-    <option value="MID">Midfielders</option>
-    <option value="FWD">Forwards</option>
-  </select>
-</div>
+<section id="overview"><div id="ov"></div></section>
 
-<div class="wrap">
-  <table>
-    <thead><tr id="head"></tr></thead>
-    <tbody id="body"></tbody>
-  </table>
-</div>
+<section id="gameweek" hidden>
+  <div class="ctl"><label>Gameweek <select id="gsel"></select></label></div>
+  <div class="grid">
+    <div class="card"><h3>Top performers</h3><div id="gtop"></div></div>
+    <div class="pitch" id="totw"></div>
+  </div>
+</section>
+
+<section id="compare" hidden>
+  <div class="card ctl">
+    <label>Player 1 <input id="c1" list="plist"></label>
+    <label>Player 2 <input id="c2" list="plist"></label>
+  </div>
+  <datalist id="plist"></datalist>
+  <div class="card"><div style="position:relative"><canvas id="cv" height="110"></canvas></div></div>
+  <div class="card" id="cstats"></div>
+  <p class="note">Forecast: recency-weighted average of the player's last 6 gameweeks played, scaled by how often they played, their chance of playing, and next gameweek's fixture difficulty. It's a simple model, so treat it as a guide. FPL's own estimate is shown for comparison.</p>
+</section>
+</main>
 
 <script>
-const POS = { 1: "GKP", 2: "DEF", 3: "MID", 4: "FWD" };
-const COLS = [
-  { key: "name",   label: "Player" },
-  { key: "team",   label: "Team" },
-  { key: "pos",    label: "Pos" },
-  { key: "price",  label: "Price (£m)" },
-  { key: "form",   label: "Form" },
-  { key: "points", label: "Points" },
-  { key: "ppm",    label: "Pts per £m" },
-  { key: "owned",  label: "Owned %" },
-];
+const $ = s => document.querySelector(s);
+const J = f => fetch("data/" + f + ".json").then(r => r.json());
+const POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"};
+const FDR = [0, 1.2, 1.1, 1, 0.9, 0.8]; // fixture difficulty 1 (easy) to 5 (hard) -> multiplier
+let P, T, gws, last, nxt, NE, fxs, chart, byLabel = {};
 
-let rows = [];
-let sortKey = "points";
-let sortDir = -1; // -1 = high to low
+const tbl = (rows, cols) => `<div class="wrap"><table><thead><tr>${cols.map((c, i) => `<th data-i="${i}">${c[0]}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+
+function forecast(p) {
+  const gp = p.h.slice(-6), app = gp.filter(x => x[1] > 0);
+  if (!app.length) return 0;
+  let s = 0, w = 0;
+  app.forEach((x, i) => { s += x[0] * (i + 1); w += i + 1; });
+  const fm = fxs.filter(f => f.team_h === p.team || f.team_a === p.team)
+    .reduce((a, f) => a + FDR[f.team_h === p.team ? f.team_h_difficulty : f.team_a_difficulty], 0);
+  return s / w * (app.length / gp.length) * (p.chance == null ? 1 : p.chance / 100) * fm;
+}
 
 async function init() {
   try {
-    const [players, teams] = await Promise.all([
-      fetch("data/players.json").then(r => r.json()),
-      fetch("data/teams.json").then(r => r.json()),
-    ]);
-    const teamName = Object.fromEntries(teams.map(t => [t.id, t.short_name]));
+    const [pl, tm, ev, fx, hist, meta] = await Promise.all(["players", "teams", "gameweeks", "fixtures", "history", "meta"].map(J));
+    T = Object.fromEntries(tm.map(t => [t.id, t.short_name]));
+    gws = Object.keys(hist).map(Number).sort((a, b) => a - b);
+    last = gws[gws.length - 1];
+    NE = ev.find(e => e.is_next) || ev.find(e => !e.finished);
+    nxt = NE ? NE.id : last + 1;
+    fxs = fx.filter(f => f.event === nxt);
+    P = pl.map(p => {
+      const o = {id: p.id, name: p.web_name, team: p.team, tn: T[p.team], pos: POS[p.element_type],
+        price: p.now_cost / 10, form: +p.form, pts: p.total_points, own: +p.selected_by_percent,
+        ep: +p.ep_next, chance: p.chance_of_playing_next_round, h: gws.map(g => hist[g][p.id] || [0, 0])};
+      o.ppm = o.price ? +(o.pts / o.price).toFixed(1) : 0;
+      o.fc = +forecast(o).toFixed(1);
+      return o;
+    }).sort((a, b) => b.pts - a.pts);
+    P.forEach(p => byLabel[`${p.name} (${p.tn})`] = p);
 
-    rows = players.map(p => ({
-      name: p.web_name,
-      team: teamName[p.team],
-      pos: POS[p.element_type],
-      price: p.now_cost / 10,
-      form: parseFloat(p.form),
-      points: p.total_points,
-      ppm: p.now_cost ? +(p.total_points / (p.now_cost / 10)).toFixed(1) : 0,
-      owned: parseFloat(p.selected_by_percent),
-    }));
-
-    document.getElementById("status").textContent = `${rows.length} players loaded`;
-    buildHeader();
-    render();
+    $("#upd").textContent = "Data refreshed " + new Date(meta.updated).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+    $("#st").remove();
+    overview();
+    $("#gsel").innerHTML = [...gws].reverse().map(g => `<option>${g}</option>`).join("");
+    $("#gsel").onchange = gwView;
+    gwView();
+    $("#plist").innerHTML = Object.keys(byLabel).map(l => `<option value="${l}">`).join("");
+    const labels = Object.keys(byLabel);
+    $("#c1").value = labels[0];
+    $("#c2").value = labels[1];
+    $("#c1").onchange = $("#c2").onchange = drawCmp;
+    route();
   } catch (err) {
-    document.getElementById("status").textContent = "Couldn't load data: " + err.message;
+    $("#st").textContent = "Couldn't load data: " + err.message;
   }
 }
 
-function buildHeader() {
-  const head = document.getElementById("head");
-  COLS.forEach(c => {
-    const th = document.createElement("th");
-    th.textContent = c.label;
-    th.onclick = () => {
-      sortDir = sortKey === c.key ? -sortDir : -1;
-      sortKey = c.key;
-      render();
-    };
-    head.appendChild(th);
+const ALL = [["Player", r => r.name], ["Team", r => r.tn], ["Pos", r => r.pos], ["Price £m", r => r.price],
+  ["Form", r => r.form], ["Points", r => r.pts], ["Pts per £m", r => r.ppm], ["Owned %", r => r.own],
+  ["Next GW forecast", r => r.fc]];
+let si = 5, sd = -1;
+
+function allTbl() {
+  const q = $("#q").value.toLowerCase(), ps = $("#ps").value, f = ALL[si][1];
+  const rows = P.filter(r => r.name.toLowerCase().includes(q) && (!ps || r.pos === ps))
+    .sort((a, b) => (f(a) > f(b) ? 1 : f(a) < f(b) ? -1 : 0) * sd).slice(0, 100);
+  $("#alltbl").innerHTML = tbl(rows, ALL);
+}
+
+function overview() {
+  const top = (k, n, f = () => 1) => P.filter(f).sort((a, b) => b[k] - a[k]).slice(0, n);
+  const [ts, tf, to] = [top("pts", 1)[0], top("form", 1)[0], top("own", 1)[0]];
+  const k = (t, n, v) => `<div class="kpi">${t}<b>${n}</b>${v}</div>`;
+  const dl = NE ? new Date(NE.deadline_time).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : "n/a";
+  const c3 = [["Player", r => r.name], ["Team", r => r.tn], ["Pos", r => r.pos]];
+  const lst = (t, key, lab, f) => `<div class="card"><h3>${t}</h3>${tbl(top(key, 10, f), [...c3, [lab, r => r[key]]])}</div>`;
+  $("#ov").innerHTML = `<div class="kpis">${k("Top scorer", ts.name, ts.pts + " pts")}${k("Best form", tf.name, tf.form)}${k("Most owned", to.name, to.own + "%")}${k("Gameweek " + nxt + " deadline", dl, "")}</div>
+  <div class="grid">${lst("Most points", "pts", "Pts")}${lst("In form", "form", "Form")}${lst("Best value (30+ points)", "ppm", "Pts per £m", r => r.pts >= 30)}</div>
+  <div class="card"><h3>All players</h3><div class="ctl"><input id="q" placeholder="Search player…"><select id="ps"><option value="">All positions<option>GKP<option>DEF<option>MID<option>FWD</select></div><div id="alltbl"></div><p class="note">Click a column to sort. Showing the top 100 for the current sort.</p></div>`;
+  $("#q").oninput = allTbl;
+  $("#ps").onchange = allTbl;
+  $("#alltbl").onclick = e => {
+    const th = e.target.closest("th");
+    if (!th) return;
+    const i = +th.dataset.i;
+    sd = si === i ? -sd : -1;
+    si = i;
+    allTbl();
+  };
+  allTbl();
+}
+
+function gwView() {
+  const g = +$("#gsel").value, i = gws.indexOf(g);
+  const sc = P.map(p => ({...p, gp: p.h[i][0], gm: p.h[i][1]}));
+  $("#gtop").innerHTML = tbl([...sc].sort((a, b) => b.gp - a.gp).slice(0, 10),
+    [["Player", r => r.name], ["Team", r => r.tn], ["Pos", r => r.pos], ["Mins", r => r.gm], ["Pts", r => r.gp]]);
+
+  // Best XI: 1 GK, at least 3 DEF, 2 MID, 1 FWD, then the highest scorers left (max 5 DEF, 5 MID, 3 FWD)
+  const by = pos => sc.filter(x => x.pos === pos).sort((a, b) => b.gp - a.gp);
+  const pick = {GKP: by("GKP").slice(0, 1), DEF: by("DEF").slice(0, 3), MID: by("MID").slice(0, 2), FWD: by("FWD").slice(0, 1)};
+  const mx = {DEF: 5, MID: 5, FWD: 3};
+  sc.filter(x => x.pos !== "GKP").sort((a, b) => b.gp - a.gp).forEach(x => {
+    const n = Object.values(pick).reduce((a, l) => a + l.length, 0);
+    if (n < 11 && !pick[x.pos].includes(x) && pick[x.pos].length < mx[x.pos]) pick[x.pos].push(x);
   });
+  const all = Object.values(pick).flat();
+  const cap = all.reduce((a, b) => b.gp > a.gp ? b : a);
+  const row = k => `<div class="line">${pick[k].sort((a, b) => b.gp - a.gp).map(x => `<div class="pl">${x.name}${x === cap ? " (C)" : ""}<b>${x.gp}</b>${x.tn}</div>`).join("")}</div>`;
+  $("#totw").innerHTML = `<h3>Team of the week, ${["DEF", "MID", "FWD"].map(k => pick[k].length).join("-")}</h3>${["FWD", "MID", "DEF", "GKP"].map(row).join("")}<div>Total: ${all.reduce((a, x) => a + x.gp, 0)} points</div>`;
 }
 
-function render() {
-  const q = document.getElementById("search").value.toLowerCase();
-  const pos = document.getElementById("position").value;
-
-  const shown = rows
-    .filter(r => r.name.toLowerCase().includes(q) && (!pos || r.pos === pos))
-    .sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
-
-  document.getElementById("body").innerHTML = shown
-    .map(r => "<tr>" + COLS.map(c => `<td>${r[c.key]}</td>`).join("") + "</tr>")
-    .join("");
+function drawCmp() {
+  const ps = ["c1", "c2"].map(i => byLabel[$("#" + i).value]).filter(Boolean);
+  if (chart) chart.destroy();
+  const col = ["#0b5d3b", "#c8742a"], ds = [];
+  ps.forEach((p, k) => {
+    const a = p.h.map(x => x[0]);
+    ds.push({label: p.name, data: [...a, null], borderColor: col[k], backgroundColor: col[k], tension: .25});
+    ds.push({label: p.name + " forecast", data: [...a.slice(1).map(() => null), a[a.length - 1], p.fc],
+      borderColor: col[k], backgroundColor: col[k], borderDash: [6, 4], pointStyle: "star", pointRadius: 7});
+  });
+  chart = new Chart($("#cv"), {
+    type: "line",
+    data: {labels: [...gws.map(g => "GW" + g), "GW" + nxt + " (forecast)"], datasets: ds},
+    options: {scales: {y: {beginAtZero: true, title: {display: true, text: "Points"}}}, interaction: {mode: "index", intersect: false}}
+  });
+  const avg5 = p => +(p.h.slice(-5).reduce((a, x) => a + x[0], 0) / Math.min(5, p.h.length)).toFixed(1);
+  const rows = [["Price £m", p => p.price], ["Total points", p => p.pts], ["Form", p => p.form],
+    ["Average, last 5 gameweeks", avg5], ["Owned %", p => p.own], ["Our forecast, GW" + nxt, p => p.fc],
+    ["FPL's expected points, GW" + nxt, p => p.ep]];
+  $("#cstats").innerHTML = tbl(rows, [["", r => r[0]], ...ps.map(p => [p.name + " (" + p.tn + ")", r => r[1](p)])]);
 }
 
-document.getElementById("search").oninput = render;
-document.getElementById("position").onchange = render;
+function route() {
+  const h = location.hash.slice(1), v = ["overview", "gameweek", "compare"].includes(h) ? h : "overview";
+  document.querySelectorAll("section").forEach(s => s.hidden = s.id !== v);
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.hash === "#" + v));
+  if (v === "compare" && P) drawCmp();
+}
+window.onhashchange = route;
 init();
 </script>
 </body>
